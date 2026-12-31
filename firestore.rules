@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Anyone can sign up with the public API key, so being signed in is never enough.
+    // admins/{uid} is only writable from the Firebase Console or the Admin SDK.
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /exams/{examId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Scores live outside the session so candidates can never read them.
+    match /scores/{sessionId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /exam_sessions/{sessionId} {
+      function isOwner() {
+        return request.auth != null && resource.data.studentUid == request.auth.uid;
+      }
+
+      function changed() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+
+      // 60 s grace covers the final save travelling over a slow network.
+      function beforeDeadline() {
+        return request.time <= resource.data.startTime
+          + duration.value(resource.data.timeLimit + resource.data.extraMinutes, 'm')
+          + duration.value(60, 's');
+      }
+
+      function flagOk(name) {
+        return request.resource.data.antiCheatFlags[name] is int
+          && request.resource.data.antiCheatFlags[name] >= resource.data.antiCheatFlags[name];
+      }
+
+      function validProgress() {
+        return request.resource.data.lastUpdated == request.time
+          && request.resource.data.responses is map
+          && request.resource.data.responses.size() <= resource.data.questionCount
+          && request.resource.data.responses.keys().hasAll(resource.data.responses.keys())
+          && request.resource.data.antiCheatFlags.keys().hasOnly(resource.data.antiCheatFlags.keys())
+          && flagOk('tabSwitches') && flagOk('focusLost')
+          && flagOk('copyAttempts') && flagOk('pasteAttempts')
+          && flagOk('devTools') && flagOk('suspiciousKeystrokes')
+          && request.resource.data.violationCount is int
+          && request.resource.data.violationCount >= resource.data.violationCount;
+      }
+
+      // Bind an unclaimed code to one device. startTime is set once, so releasing the
+      // device (admin clears studentUid) lets the candidate resume without extra time.
+      function isClaim() {
+        return request.auth != null
+          && resource.data.studentUid == null
+          && resource.data.isCompleted == false
+          && changed().hasOnly(['studentUid', 'startTime', 'lastUpdated'])
+          && request.resource.data.studentUid == request.auth.uid
+          && request.resource.data.lastUpdated == request.time
+          && (resource.data.startTime == null
+              ? request.resource.data.startTime == request.time
+              : request.resource.data.startTime == resource.data.startTime)
+          && (resource.data.startTime != null
+              || get(/databases/$(database)/documents/exams/$(resource.data.examId)).data.isActive == true);
+      }
+
+      function isProgress() {
+        return isOwner()
+          && resource.data.isCompleted == false
+          && resource.data.violationCount < 3
+          && beforeDeadline()
+          && changed().hasOnly(['responses', 'antiCheatFlags', 'violationCount', 'lastUpdated'])
+          && validProgress();
+      }
+
+      // After the deadline a session may still be closed, but its answers are frozen.
+      function isSubmit() {
+        return isOwner()
+          && resource.data.isCompleted == false
+          && request.resource.data.isCompleted == true
+          && request.resource.data.completedAt == request.time
+          && request.resource.data.submitReason in ['manual', 'timeout', 'violations']
+          && changed().hasOnly(['responses', 'antiCheatFlags', 'violationCount', 'lastUpdated',
+                                'isCompleted', 'completedAt', 'submitReason'])
+          && validProgress()
+          && (beforeDeadline() || !changed().hasAny(['responses']));
+      }
+
+      allow get: if isAdmin()
+        || (request.auth != null
+            && (resource == null
+                || resource.data.studentUid == null
+                || resource.data.studentUid == request.auth.uid));
+      allow list, create, delete: if isAdmin();
+      allow update: if isAdmin() || isClaim() || isProgress() || isSubmit();
+
+      // Question paper: readable only while the owner's exam is running.
+      match /private/paper {
+        function session() {
+          return get(/databases/$(database)/documents/exam_sessions/$(sessionId)).data;
+        }
+        allow read: if isAdmin()
+          || (request.auth != null
+              && session().studentUid == request.auth.uid
+              && session().startTime != null
+              && session().isCompleted == false);
+        allow write: if isAdmin();
+      }
+    }
+  }
+}

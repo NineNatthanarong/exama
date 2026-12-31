@@ -1,112 +1,68 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AuthService, getAuthErrorMessage } from './authService';
 import './Login.css';
 
-const Login = ({ onLoginSuccess }) => {
-  const [formData, setFormData] = useState({
-    email: '',
-    password: ''
-  });
+// ProtectedAdmin listens to the auth state, so a successful sign-in replaces this page.
+const Login = () => {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: value
-    }));
-    // Clear error when user starts typing
-    if (error) setError('');
-  };
-
-  const handleLogin = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
-
     try {
-      const user = await AuthService.signIn(formData.email, formData.password);
-      console.log('Admin logged in:', user.email);
-      onLoginSuccess(user);
-    } catch (error) {
-      console.error('Login error:', error);
-      setError(getAuthErrorMessage(error.code));
-    } finally {
+      await AuthService.signIn(email.trim(), password);
+    } catch (err) {
+      console.error('Sign in failed:', err.code);
+      setError(getAuthErrorMessage(err.code));
       setLoading(false);
     }
   };
 
   return (
-    <div className="login-container">
-      <div className="login-content">
-        <div className="login-header">
-          <h1>Admin Access</h1>
-          <p>Sign in to access the admin panel</p>
-        </div>
-
-        <form onSubmit={handleLogin} className="login-form">
+    <main className="login-page">
+      <section className="panel login-panel">
+        <h1>เข้าสู่ระบบผู้ดูแล</h1>
+        <p className="muted">สำหรับผู้จัดสอบและผู้ตรวจข้อสอบ</p>
+        <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label htmlFor="email">Email Address:</label>
+            <label htmlFor="email">อีเมล</label>
             <input
-              type="email"
               id="email"
-              name="email"
-              value={formData.email}
-              onChange={handleInputChange}
+              className="input"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              aria-describedby={error ? 'login-error' : undefined}
               required
-              disabled={loading}
-              placeholder="admin@example.com"
-              className={error ? 'error' : ''}
             />
           </div>
-
           <div className="form-group">
-            <label htmlFor="password">Password:</label>
+            <label htmlFor="password">รหัสผ่าน</label>
             <input
-              type="password"
               id="password"
-              name="password"
-              value={formData.password}
-              onChange={handleInputChange}
+              className="input"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-describedby={error ? 'login-error' : undefined}
               required
-              disabled={loading}
-              placeholder="Enter your password"
-              className={error ? 'error' : ''}
-              minLength="6"
             />
           </div>
-
-          {error && (
-            <div className="error-message">
-              <span>⚠️ {error}</span>
-            </div>
-          )}
-
-          <button 
-            type="submit" 
-            disabled={loading}
-            className="btn btn-primary login-btn"
-          >
-            {loading ? 'Signing In...' : 'Sign In'}
+          <div role="alert">{error && <p id="login-error" className="error-message">{error}</p>}</div>
+          <button type="submit" className="btn btn-primary login-submit" disabled={loading}>
+            {loading ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}
           </button>
         </form>
-
-        <div className="login-info">
-          <h3>Admin Access Information:</h3>
-          <ul>
-            <li>Only administrators can access this panel</li>
-            <li>All authenticated users have admin privileges</li>
-            <li>If this is the first time, account will be created automatically</li>
-            <li>Keep your admin credentials secure</li>
-          </ul>
-        </div>
-
-        <div className="back-to-exam">
-          <a href="/">← Back to Exam Portal</a>
-        </div>
-      </div>
-    </div>
+        <p className="login-back"><Link to="/">กลับไปหน้าเข้าสอบ</Link></p>
+      </section>
+    </main>
   );
 };
 

@@ -1,411 +1,280 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { ExamService } from './examService';
-import { AntiCheatMonitor, analyzeTextForAI, disableTextSelection, requestFullscreen, monitorFullscreen } from './antiCheat';
+import React, { useEffect, useRef, useState } from 'react';
+import { ConfirmDialog, Dialog } from './ui';
+import { requestFullscreen } from './antiCheat';
+import { FLAG_LABELS, formatDuration, getPoints, MAX_VIOLATIONS } from './session';
+import { useExamSession } from './useExamSession';
 import './Exam.css';
 
-const Exam = ({ exam, examSession, onExamComplete }) => {
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [answers, setAnswers] = useState({});
-  const [timeLeft, setTimeLeft] = useState(exam.timeLimit * 60); // Convert to seconds
-  const [isSubmitted, setIsSubmitted] = useState(false);
-  const [antiCheatMonitor, setAntiCheatMonitor] = useState(null);
-  const [warnings, setWarnings] = useState([]);
-  const [currentAnswer, setCurrentAnswer] = useState('');
-  const [fullscreenRequested, setFullscreenRequested] = useState(false);
-  const [violationCount, setViolationCount] = useState(0);
-  const [maxViolations] = useState(3);
-  const textareaRef = useRef(null);
+const SAVE_LABELS = {
+  saved: 'บันทึกแล้ว',
+  saving: 'กำลังบันทึก',
+  offline: 'ออฟไลน์ คำตอบเก็บในเครื่องนี้',
+  failed: 'บันทึกไม่สำเร็จ'
+};
+
+const SUBMITTING_LABELS = {
+  manual: 'กำลังส่งข้อสอบ',
+  timeout: 'หมดเวลา กำลังส่งข้อสอบ',
+  violations: `ทำผิดกติกาครบ ${MAX_VIOLATIONS} ครั้ง กำลังส่งข้อสอบ`
+};
+
+const Timer = ({ deadline, serverNow, onExpire }) => {
+  const [remaining, setRemaining] = useState(() => deadline - serverNow());
+  const expire = useRef(onExpire);
+  expire.current = onExpire;
 
   useEffect(() => {
-    // Initialize anti-cheat monitoring
-    const monitor = new AntiCheatMonitor(
-      examSession.id,
-      (violationType) => recordAntiCheatViolation(violationType)
-    );
-    
-    setAntiCheatMonitor(monitor);
-    monitor.startMonitoring();
-
-    // Disable text selection
-    disableTextSelection();
-
-    // Monitor fullscreen exit (but don't request fullscreen automatically)
-    monitorFullscreen(() => {
-      // Only add warning for fullscreen exit, don't double-count violations
-      // Focus lost violations are already handled by AntiCheatMonitor
-      addWarning('Please return to fullscreen mode for the exam.');
-    });
-
-    // Load existing answers if any
-    if (examSession.responses) {
-      setAnswers(examSession.responses);
-      // Find the first unanswered question
-      const answeredQuestions = Object.keys(examSession.responses);
-      for (let i = 0; i < exam.questions.length; i++) {
-        if (!answeredQuestions.includes(i.toString())) {
-          setCurrentQuestionIndex(i);
-          break;
-        }
-      }
-    }
-
-    return () => {
-      if (monitor) {
-        monitor.stopMonitoring();
-      }
+    const tick = () => {
+      const left = deadline - serverNow();
+      setRemaining(left);
+      if (left <= 0) expire.current();
     };
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [deadline, serverNow]);
+
+  const warning = remaining <= 60000 ? 'เหลือเวลาไม่เกิน 1 นาที'
+    : remaining <= 300000 ? 'เหลือเวลาไม่เกิน 5 นาที' : '';
+  return (
+    <div className={`exam-timer ${warning ? 'exam-timer-low' : ''}`}>
+      <span className="small">เวลาที่เหลือ</span>
+      <strong className="num">{formatDuration(remaining)}</strong>
+      {/* Changes only at the two thresholds, so it is not read out every second. */}
+      <span className="exam-timer-warning small" role="status">{warning}</span>
+    </div>
+  );
+};
+
+const FullscreenNotice = () => {
+  const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
+  useEffect(() => {
+    const update = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    update();
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
   }, []);
-
-  // Timer effect
-  useEffect(() => {
-    if (timeLeft <= 0 && !isSubmitted) {
-      handleSubmitExam();
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setTimeLeft(prev => prev - 1);
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, [timeLeft, isSubmitted]);
-
-  // Auto-save effect
-  useEffect(() => {
-    const autoSaveInterval = setInterval(() => {
-      if (currentAnswer.trim() && !isSubmitted) {
-        saveCurrentAnswer();
-      }
-    }, 30000); // Auto-save every 30 seconds
-
-    return () => clearInterval(autoSaveInterval);
-  }, [currentAnswer, currentQuestionIndex, isSubmitted]);
-
-  const recordAntiCheatViolation = async (violationType) => {
-    try {
-      await ExamService.recordAntiCheatViolation(examSession.id, violationType);
-      
-      // Increment violation count using functional update
-      setViolationCount(prevCount => {
-        const newViolationCount = prevCount + 1;
-        
-        // Map violation types to user-friendly messages
-        const violationMessages = {
-          'tabSwitches': 'Tab switching detected',
-          'focusLost': 'Window focus lost',
-          'copyAttempts': 'Copy attempt detected',
-          'pasteAttempts': 'Paste attempt detected',
-          'suspiciousKeystrokes': 'Suspicious typing pattern',
-          'contextMenu': 'Right-click menu blocked',
-          'devTools': 'Developer tools blocked'
-        };
-        
-        const message = violationMessages[violationType] || violationType;
-        
-        // Show warning without count (count is shown in violations counter)
-        addWarning(`Security violation: ${message}`);
-        
-        // Auto-submit exam if maximum violations reached
-        if (newViolationCount >= maxViolations) {
-          addWarning('Maximum violations reached. Exam will be submitted automatically.');
-          setTimeout(() => {
-            handleSubmitExam();
-          }, 2000); // Give user 2 seconds to see the final warning
-        }
-        
-        return newViolationCount;
-      });
-    } catch (error) {
-      console.error('Error recording anti-cheat violation:', error);
-    }
-  };
-
-  const addWarning = (message) => {
-    setWarnings(prev => [...prev, { message, timestamp: new Date() }]);
-  };
-
-  const saveCurrentAnswer = async () => {
-    if (!currentAnswer.trim()) return;
-
-    try {
-      // Analyze text for AI-generated content
-      const aiAnalysis = analyzeTextForAI(currentAnswer);
-      
-      // Get keystroke analysis
-      const keystrokeAnalysis = antiCheatMonitor ? antiCheatMonitor.getKeystrokeAnalysis() : null;
-
-      const responseData = {
-        answer: currentAnswer,
-        aiAnalysis,
-        keystrokeAnalysis,
-        timestamp: new Date(),
-        questionIndex: currentQuestionIndex
-      };
-
-      await ExamService.saveResponse(
-        examSession.id,
-        currentQuestionIndex,
-        currentAnswer,
-        keystrokeAnalysis
-      );
-
-      // Update local state
-      setAnswers(prev => ({
-        ...prev,
-        [currentQuestionIndex]: responseData
-      }));
-
-      // Flag suspicious content
-      if (aiAnalysis.likelihood === 'high') {
-        recordAntiCheatViolation('suspiciousKeystrokes');
-        addWarning('Suspicious content detected. Please ensure all answers are your own work.');
-      }
-
-    } catch (error) {
-      console.error('Error saving answer:', error);
-      addWarning('Error saving answer. Please try again.');
-    }
-  };
-
-  const handleAnswerChange = (value) => {
-    setCurrentAnswer(value);
-    
-    // Request fullscreen on first interaction if not already requested
-    if (!fullscreenRequested) {
-      setFullscreenRequested(true);
-      requestFullscreen().catch(() => {
-        // Ignore fullscreen errors - not critical for exam functionality
-        console.log('Fullscreen request failed - continuing without fullscreen');
-      });
-    }
-  };
-
-  const handleNextQuestion = async () => {
-    if (currentAnswer.trim()) {
-      await saveCurrentAnswer();
-    }
-
-    if (currentQuestionIndex < exam.questions.length - 1) {
-      setCurrentQuestionIndex(prev => prev + 1);
-      setCurrentAnswer(answers[currentQuestionIndex + 1]?.answer || '');
-    }
-  };
-
-  const handlePreviousQuestion = () => {
-    if (currentQuestionIndex > 0) {
-      setCurrentQuestionIndex(prev => prev - 1);
-      setCurrentAnswer(answers[currentQuestionIndex - 1]?.answer || '');
-    }
-  };
-
-  const handleSubmitExam = async () => {
-    if (isSubmitted) return;
-
-    try {
-      // Save current answer if any
-      if (currentAnswer.trim()) {
-        await saveCurrentAnswer();
-      }
-
-      // Complete the exam session
-      await ExamService.completeExamSession(examSession.id);
-      
-      setIsSubmitted(true);
-      
-      // Stop anti-cheat monitoring
-      if (antiCheatMonitor) {
-        antiCheatMonitor.stopMonitoring();
-      }
-
-      // Call the completion callback
-      onExamComplete();
-      
-    } catch (error) {
-      console.error('Error submitting exam:', error);
-      addWarning('Error submitting exam. Please try again.');
-    }
-  };
-
-  const formatTime = (seconds) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const getProgressPercentage = () => {
-    const answeredQuestions = Object.keys(answers).length;
-    return (answeredQuestions / exam.questions.length) * 100;
-  };
-
-  if (isSubmitted) {
-    return (
-      <div className="exam-container">
-        <div className="exam-completed">
-          <h2>Exam Submitted Successfully</h2>
-          <p>Thank you for completing the exam. Your responses have been recorded.</p>
-          <p>You may now close this window.</p>
+  return (
+    <div role="status">
+      {!isFullscreen && document.fullscreenEnabled && (
+        <div className="notice notice-warning exam-fullscreen">
+          <span>หน้าสอบไม่ได้อยู่ในโหมดเต็มจอ</span>
+          <button type="button" className="btn btn-secondary btn-small" onClick={requestFullscreen}>
+            เปิดเต็มจอ
+          </button>
         </div>
-      </div>
+      )}
+    </div>
+  );
+};
+
+const questionNumbers = (indexes) => indexes.map((index) => index + 1).join(', ');
+
+const Exam = ({ run, onFinished, onReleased }) => {
+  const { questions } = run;
+  const exam = useExamSession(run, { onFinished, onReleased });
+  const { answers, phase, violations } = exam;
+  const isAnswered = (index) => answers[index].trim() !== '';
+  const indexes = questions.map((_, index) => index);
+
+  const [current, setCurrent] = useState(() => Math.max(0, indexes.findIndex((index) => !isAnswered(index))));
+  const [marked, setMarked] = useState({});
+  const [confirming, setConfirming] = useState(false);
+  const headingRef = useRef(null);
+  const shouldFocus = useRef(false);
+
+  useEffect(() => {
+    if (shouldFocus.current) headingRef.current?.focus();
+    shouldFocus.current = false;
+  }, [current]);
+
+  const goTo = (index) => {
+    exam.flush();
+    shouldFocus.current = true;
+    setCurrent(index);
+  };
+
+  if (phase !== 'running') {
+    const failed = phase === 'failed';
+    return (
+      <main className="exam-closing">
+        <div className="panel" role="status">
+          <h1>{failed ? 'ส่งข้อสอบไม่สำเร็จ' : SUBMITTING_LABELS[exam.submitReason] ?? 'กำลังปิดการสอบ'}</h1>
+          <p>
+            {failed
+              ? 'คำตอบทั้งหมดยังอยู่ในเครื่องนี้ กรุณาลองส่งอีกครั้ง หากยังไม่ได้ให้แจ้งผู้คุมสอบ'
+              : exam.online
+                ? 'อย่าเพิ่งปิดหน้านี้จนกว่าจะส่งเสร็จ'
+                : 'ขาดการเชื่อมต่ออินเทอร์เน็ต เปิดหน้านี้ไว้ ระบบจะส่งให้ทันทีที่เชื่อมต่อได้'}
+          </p>
+          {failed && (
+            <div className="exam-closing-actions">
+              <button type="button" className="btn btn-primary" onClick={() => exam.submit(exam.submitReason)}>
+                ส่งอีกครั้ง
+              </button>
+              {exam.submitReason === 'manual' && (
+                <button type="button" className="btn btn-secondary" onClick={exam.resume}>กลับไปทำข้อสอบ</button>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
     );
   }
 
+  const closeDialogs = () => {
+    setConfirming(false);
+    exam.dismissViolation();
+  };
+
+  const question = questions[current];
+  const answeredCount = indexes.filter(isAnswered).length;
+  const unanswered = indexes.filter((index) => !isAnswered(index));
+  const markedIndexes = indexes.filter((index) => marked[index]);
+  const hasSaveProblem = exam.saveState === 'offline' || exam.saveState === 'failed';
+
   return (
-    <div className="exam-container">
-      <div className="exam-header">
-        <div className="exam-info">
-          <h1>{exam.title}</h1>
-          <p>{exam.description}</p>
-        </div>
-        
-        <div className="exam-status">
-          <div className="timer">
-            <span className={timeLeft < 300 ? 'time-warning' : ''}>
-              ⏰ {formatTime(timeLeft)}
+    <div className="exam">
+      <header className="exam-header">
+        <div className="exam-header-inner">
+          <h1 className="exam-title" title={run.session.examTitle}>{run.session.examTitle}</h1>
+          <Timer deadline={exam.deadline} serverNow={exam.serverNow} onExpire={() => exam.submit('timeout')} />
+          <div className="exam-meta small">
+            <span className="num">ตอบแล้ว {answeredCount}/{questions.length}</span>
+            <span className={`num ${violations > 0 ? 'exam-meta-danger' : ''}`}>
+              ผิดกติกา {violations}/{MAX_VIOLATIONS}
             </span>
+            <span className={hasSaveProblem ? 'exam-meta-danger' : ''}>{SAVE_LABELS[exam.saveState]}</span>
           </div>
-          
-          <div className="violation-counter">
-            <span className={violationCount >= maxViolations - 1 ? 'violation-warning' : ''}>
-              🚨 Violations: {violationCount}/{maxViolations}
-            </span>
-          </div>
-          
-          <div className="progress">
-            <div className="progress-bar">
-              <div 
-                className="progress-fill" 
-                style={{ width: `${getProgressPercentage()}%` }}
-              ></div>
+        </div>
+        {/* Only problems are announced; saving happens too often to read out. */}
+        <span className="exam-sr-only" role="status">{hasSaveProblem ? SAVE_LABELS[exam.saveState] : ''}</span>
+      </header>
+
+      <div className="exam-layout">
+        <main className="exam-main">
+          <FullscreenNotice />
+          <section className="panel exam-paper" aria-labelledby="question-heading">
+            <div className="exam-question-head">
+              <h2 id="question-heading" ref={headingRef} tabIndex={-1}>
+                ข้อ {current + 1} จาก {questions.length}
+              </h2>
+              <span className="muted num">{getPoints(question)} คะแนน</span>
             </div>
-            <span>{Object.keys(answers).length}/{exam.questions.length} answered</span>
-          </div>
-        </div>
-      </div>
+            <p className="exam-question">{question.question}</p>
 
-      {warnings.length > 0 && (
-        <div className="warnings-panel">
-          <h4>⚠️ Security Warnings:</h4>
-          {warnings.slice(-3).map((warning, index) => (
-            <div key={index} className="warning-item">
-              {warning.message}
+            <label className="exam-answer-label" htmlFor="answer">คำตอบข้อ {current + 1}</label>
+            <textarea
+              key={current}
+              id="answer"
+              className="exam-answer"
+              value={answers[current]}
+              onChange={(e) => exam.edit(current, e.target.value)}
+              aria-describedby="answer-count"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            <p id="answer-count" className="muted small num">{answers[current].length.toLocaleString('th-TH')} ตัวอักษร</p>
+
+            <div className="exam-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => goTo(current - 1)}
+                disabled={current === 0}
+              >
+                ข้อก่อนหน้า
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary exam-mark"
+                aria-pressed={Boolean(marked[current])}
+                onClick={() => setMarked((prev) => ({ ...prev, [current]: !prev[current] }))}
+              >
+                {marked[current] ? 'ทำเครื่องหมายไว้แล้ว' : 'ทำเครื่องหมายไว้ทบทวน'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => goTo(current + 1)}
+                disabled={current === questions.length - 1}
+              >
+                ข้อถัดไป
+              </button>
             </div>
-          ))}
-        </div>
-      )}
+          </section>
+        </main>
 
-      {!fullscreenRequested && (
-        <div className="fullscreen-notice">
-          <div className="notice-content">
-            <h4>📺 Exam Security Notice</h4>
-            <p>For exam security, this application will request fullscreen mode when you start typing. This helps prevent distractions and maintains exam integrity.</p>
-            <button 
-              onClick={() => {
-                setFullscreenRequested(true);
-                requestFullscreen().catch(() => {
-                  console.log('Fullscreen request failed - continuing without fullscreen');
-                });
-              }}
-              className="btn btn-info"
-            >
-              Enable Fullscreen Mode
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="question-container">
-        <div className="question-header">
-          <h2>Question {currentQuestionIndex + 1} of {exam.questions.length}</h2>
-        </div>
-
-        <div className="question-content">
-          <p>{exam.questions[currentQuestionIndex].question}</p>
-        </div>
-
-        <div className="answer-section">
-          <label>Your Answer:</label>
-          <textarea
-            ref={textareaRef}
-            value={currentAnswer}
-            onChange={(e) => handleAnswerChange(e.target.value)}
-            placeholder="Type your answer here... (text only, no copy/paste allowed)"
-            rows="10"
-            disabled={isSubmitted}
-            onContextMenu={(e) => e.preventDefault()}
-            onCopy={(e) => e.preventDefault()}
-            onPaste={(e) => e.preventDefault()}
-            onCut={(e) => e.preventDefault()}
-          />
-          
-          <div className="answer-info">
-            <span>Characters: {currentAnswer.length}</span>
-            <span>Words: {currentAnswer.trim() ? currentAnswer.trim().split(/\s+/).length : 0}</span>
-          </div>
-        </div>
-
-        <div className="navigation-buttons">
-          <button
-            onClick={handlePreviousQuestion}
-            disabled={currentQuestionIndex === 0}
-            className="btn btn-secondary"
-          >
-            Previous
+        <nav className="panel exam-nav" aria-labelledby="nav-heading">
+          <h2 id="nav-heading">ข้อสอบทั้งหมด</h2>
+          <ol className="exam-nav-list">
+            {indexes.map((index) => (
+              <li key={index}>
+                <button
+                  type="button"
+                  className={`exam-nav-item num ${isAnswered(index) ? 'is-answered' : ''} ${marked[index] ? 'is-marked' : ''}`}
+                  aria-current={index === current ? 'step' : undefined}
+                  aria-label={`ข้อ ${index + 1} ${isAnswered(index) ? 'ตอบแล้ว' : 'ยังไม่ตอบ'}${marked[index] ? ' ทำเครื่องหมายไว้' : ''}`}
+                  onClick={() => goTo(index)}
+                >
+                  {index + 1}
+                </button>
+              </li>
+            ))}
+          </ol>
+          <ul className="exam-legend small muted" aria-hidden="true">
+            <li><span className="exam-nav-item is-answered" />ตอบแล้ว</li>
+            <li><span className="exam-nav-item" />ยังไม่ตอบ</li>
+            <li><span className="exam-nav-item is-marked" />ไว้ทบทวน</li>
+            <li><span className="exam-nav-item is-current" />ข้อที่กำลังทำ</li>
+          </ul>
+          <button type="button" className="btn btn-primary exam-submit" onClick={() => setConfirming(true)}>
+            ส่งข้อสอบ
           </button>
-
-          <button
-            onClick={saveCurrentAnswer}
-            disabled={!currentAnswer.trim()}
-            className="btn btn-info"
-          >
-            Save Answer
-          </button>
-
-          {currentQuestionIndex < exam.questions.length - 1 ? (
-            <button
-              onClick={handleNextQuestion}
-              className="btn btn-primary"
-            >
-              Next
-            </button>
-          ) : (
-            <button
-              onClick={handleSubmitExam}
-              className="btn btn-success"
-              disabled={Object.keys(answers).length === 0}
-            >
-              Submit Exam
-            </button>
-          )}
-        </div>
+        </nav>
       </div>
 
-      <div className="exam-sidebar">
-        <h3>Question Overview</h3>
-        <div className="question-list">
-          {exam.questions.map((_, index) => (
-            <button
-              key={index}
-              onClick={() => {
-                setCurrentQuestionIndex(index);
-                setCurrentAnswer(answers[index]?.answer || '');
-              }}
-              className={`question-nav ${index === currentQuestionIndex ? 'current' : ''} ${answers[index] ? 'answered' : ''}`}
-            >
-              {index + 1}
-            </button>
-          ))}
-        </div>
-
-        <div className="exam-actions">
-          <button
-            onClick={handleSubmitExam}
-            className="btn btn-warning"
-            disabled={Object.keys(answers).length === 0}
-          >
-            Submit Exam Early
-          </button>
-        </div>
-      </div>
+      {/* One dialog at a time: a violation takes over from the submit confirmation. */}
+      {exam.lastViolation ? (
+        <Dialog title="ตรวจพบการทำผิดกติกา" onClose={closeDialogs}>
+          <div role="status">
+            <p>ระบบตรวจพบ: {FLAG_LABELS[exam.lastViolation]}</p>
+            <p>
+              ครั้งที่ {violations} จาก {MAX_VIOLATIONS} หากเกิดขึ้นอีก {MAX_VIOLATIONS - violations} ครั้ง
+              ระบบจะส่งข้อสอบทันที
+            </p>
+          </div>
+          <div className="dialog-actions">
+            <button type="button" className="btn btn-primary" onClick={closeDialogs}>กลับไปทำข้อสอบ</button>
+          </div>
+        </Dialog>
+      ) : confirming && (
+        <ConfirmDialog
+          title="ส่งข้อสอบ"
+          confirmLabel="ส่งข้อสอบ"
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            exam.submit('manual');
+          }}
+        >
+          <div className="exam-confirm">
+            {answeredCount === 0 ? (
+              <p className="notice notice-danger">คุณยังไม่ได้ตอบข้อใดเลย</p>
+            ) : unanswered.length > 0 ? (
+              <p className="notice notice-warning">ยังไม่ตอบ {unanswered.length} ข้อ: ข้อ {questionNumbers(unanswered)}</p>
+            ) : (
+              <p>ตอบครบทั้ง {questions.length} ข้อแล้ว</p>
+            )}
+            {markedIndexes.length > 0 && (
+              <p className="notice notice-warning">ทำเครื่องหมายไว้ทบทวน: ข้อ {questionNumbers(markedIndexes)}</p>
+            )}
+            <p>เมื่อส่งแล้วจะกลับมาแก้คำตอบไม่ได้</p>
+          </div>
+        </ConfirmDialog>
+      )}
     </div>
   );
 };

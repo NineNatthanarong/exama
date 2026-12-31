@@ -1,0 +1,76 @@
+# The whole system on one machine, with fake Firebase services and no account.
+# Development only: the emulators accept anyone, so every port stays on loopback.
+name: exama-dev
+
+services:
+  emulator:
+    build: docker/emulator
+    image: exama-emulator
+    ports:
+      - "127.0.0.1:9099:9099"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:4000:4000"
+      # WebSockets the Emulator UI opens for its Logs and Requests pages.
+      - "127.0.0.1:4500:4500"
+      - "127.0.0.1:9150:9150"
+    volumes:
+      - ./firestore.rules:/srv/emulator/firestore.rules:ro
+      - emulator-data:/srv/emulator/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Data is exported on stop; the default 10 s could kill it halfway.
+    stop_grace_period: 60s
+
+  seed:
+    image: node:22-alpine
+    command: node /seed.mjs
+    environment:
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@exama.test}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-exama-dev-only}
+    volumes:
+      - ./docker/emulator/seed.mjs:/seed.mjs:ro
+    user: node
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      emulator:
+        condition: service_healthy
+
+  web:
+    extends:
+      file: compose.yaml
+      service: web
+    image: exama-web-dev # keeps dev builds away from release tags
+    environment:
+      REACT_APP_FIREBASE_API_KEY: demo-key
+      REACT_APP_FIREBASE_AUTH_DOMAIN: demo-exama.firebaseapp.com
+      REACT_APP_FIREBASE_PROJECT_ID: demo-exama
+      REACT_APP_FIREBASE_STORAGE_BUCKET: ""
+      REACT_APP_FIREBASE_MESSAGING_SENDER_ID: ""
+      REACT_APP_FIREBASE_APP_ID: demo-app
+      REACT_APP_EMULATOR_HOST: localhost
+    ports: !override
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  rules-test:
+    profiles: [test]
+    build:
+      context: .
+      target: deps
+    image: exama-rules-test
+    command: npm run test:rules
+    environment:
+      FIRESTORE_EMULATOR_HOST: emulator:8080
+    volumes:
+      - ./package.json:/app/package.json:ro
+      - ./firestore.rules:/app/firestore.rules:ro
+      - ./tests:/app/tests:ro
+    depends_on:
+      emulator:
+        condition: service_healthy
+
+volumes:
+  emulator-data:

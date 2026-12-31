@@ -1,324 +1,159 @@
-# Simplified Examination System
+# ระบบสอบออนไลน์
 
-A streamlined web-based examination system built with React and Firebase, featuring a single exam workflow with user-specific exam IDs and manual scoring.
+ระบบสอบแบบเขียนตอบ ผู้คุมสอบออกรหัสให้ผู้เข้าสอบทีละคน ดูสถานะระหว่างสอบ แล้วตรวจให้คะแนนด้วยตนเอง
+เว็บเป็น React ที่เสิร์ฟด้วย nginx ใน Docker ข้อมูลและการยืนยันตัวตนใช้ Firebase
 
-## Setup Instructions
+## เริ่มใช้ในเครื่อง (ไม่ต้องมีบัญชี Firebase)
 
-### Environment Configuration
+ต้องมี Docker พร้อม Compose 2.24.4 ขึ้นไป
 
-1. **Copy environment template:**
+```bash
+docker compose -f compose.emulator.yaml up -d --build
+```
+
+ครั้งแรกใช้เวลาหลายนาที เพราะต้องดาวน์โหลด Java และ Firebase Emulator
+
+| หน้า | ที่อยู่ |
+| --- | --- |
+| ผู้เข้าสอบ | http://localhost:3000 |
+| ผู้ดูแล | http://localhost:3000/admin |
+| Emulator UI (ดูข้อมูลดิบ) | http://localhost:4000 |
+
+บัญชีผู้ดูแลสำหรับพัฒนาคือ `SEED_ADMIN_EMAIL` และ `SEED_ADMIN_PASSWORD` ใน [.env.example](.env.example)
+
+```bash
+docker compose -f compose.emulator.yaml up -d --build --no-deps web   # แก้ src แล้ว build เว็บใหม่
+docker compose -f compose.emulator.yaml stop                # หยุด ข้อมูลยังอยู่
+docker compose -f compose.emulator.yaml down -v             # ลบข้อมูลทั้งหมด เริ่มใหม่
+```
+
+ข้อมูลถูกบันทึกลง volume ตอนสั่งหยุดเท่านั้น ถ้า Docker ถูกปิดกะทันหัน ข้อมูลตั้งแต่เปิดรอบนั้นจะหาย
+เมื่อ Emulator เริ่มใหม่ ทุกเบราว์เซอร์จะหลุดจากระบบ ผู้เข้าสอบที่สอบค้างอยู่ต้องให้ผู้ดูแลปลดเครื่องเดิมก่อนเข้าต่อ (Firebase จริงไม่เป็นแบบนี้)
+Emulator ไม่ตรวจสิทธิ์ผู้เรียกแบบระบบจริง จึงเปิดพอร์ตเฉพาะ `127.0.0.1` ห้ามนำไปใช้จัดสอบจริง
+
+## ติดตั้งใช้งานจริง
+
+1. ตั้งค่า Firebase และบัญชีผู้ดูแลตาม [FIREBASE_AUTH_SETUP.md](FIREBASE_AUTH_SETUP.md)
+2. Deploy กฎฐานข้อมูลตาม [FIRESTORE_RULES_FIX.md](FIRESTORE_RULES_FIX.md) ถ้าเคยใช้ระบบรุ่นเก่า ต้องทำตามลำดับในไฟล์นั้น
+3. สร้าง `.env` แล้วใส่ค่าของโปรเจกต์
+
    ```bash
    cp .env.example .env
    ```
 
-2. **Configure Firebase credentials:**
-   - Go to [Firebase Console](https://console.firebase.google.com/)
-   - Select your project or create a new one
-   - Go to Project Settings → General → Your apps
-   - Copy the Firebase config values and update your `.env` file:
+4. เปิดระบบแบบใดแบบหนึ่ง
 
-   ```env
-   REACT_APP_FIREBASE_API_KEY=your_api_key_here
-   REACT_APP_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
-   REACT_APP_FIREBASE_PROJECT_ID=your_project_id
-   REACT_APP_FIREBASE_STORAGE_BUCKET=your_project.firebasestorage.app
-   REACT_APP_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
-   REACT_APP_FIREBASE_APP_ID=your_app_id
-   REACT_APP_FIREBASE_MEASUREMENT_ID=your_measurement_id
-   ```
-
-3. **Install dependencies and start:**
-   ```bash
-   npm install
-   npm start
-   ```
-
-⚠️ **Security Note:** Never commit the `.env` file to version control. It's already included in `.gitignore`.
-
-## Features
-
-### For Administrators
-- **Single Exam Management**: Create and manage one exam at a time
-- **User Exam ID Generation**: Generate unique IDs for individual students
-- **Results Viewing**: View all student responses for manual scoring
-- **Firebase Authentication**: Secure admin access with email/password
-
-### For Students
-- **User Exam ID Access**: Enter unique user exam ID to access the exam
-- **Text-only Responses**: All answers must be typed manually
-- **Progress Tracking**: Real-time progress indicator and timer
-- **Auto-save**: Responses automatically saved every 30 seconds
-
-### Anti-Cheat Features
-- **Copy/Paste Prevention**: Disabled throughout the exam
-- **Tab Switch Detection**: Monitors and logs tab switching
-- **Focus Monitoring**: Detects when user leaves the exam window
-- **Keystroke Analysis**: Analyzes typing patterns for anomalies
-- **AI Content Detection**: Flags potentially AI-generated responses
-- **Developer Tools Prevention**: Blocks access to browser dev tools
-- **Fullscreen Mode**: Encourages fullscreen exam taking
-
-## System Workflow
-
-1. **Admin creates exam** → System replaces any existing exam
-2. **Admin generates user exam IDs** → Unique ID for each student
-3. **Student enters user exam ID** → Authenticates and starts exam
-4. **Student completes exam** → Responses saved with anti-cheat data
-5. **Admin manually scores responses** → No automatic grading
-
-## Key Changes from Standard Systems
-
-- **No Expected Keywords**: Questions don't require expected answers - admin scores manually
-- **Single Exam Only**: System supports one active exam at a time
-- **User-Specific IDs**: Each student gets a unique user_exam_id instead of session-based access
-- **Manual Scoring**: All responses require manual evaluation by admin
-
-## Technology Stack
-
-- **Frontend**: React 18 with React Router
-- **Backend**: Firebase Firestore (NoSQL database)
-- **Authentication**: Firebase Authentication (admin only)
-- **Styling**: Custom CSS with responsive design
-- **Anti-cheat**: Custom JavaScript monitoring system
-
-## Database Structure
-
-### Collections
-
-1. **exams**
-   - `title`: Exam title
-   - `description`: Exam description
-   - `timeLimit`: Time limit in minutes
-   - `questions`: Array of question objects
-   - `isActive`: Boolean exam status
-   - `createdAt`: Timestamp
-
-2. **exam_sessions**
-   - `examId`: Reference to exam
-   - `sessionId`: Unique session identifier
-   - `startTime`: Session start timestamp
-   - `isCompleted`: Boolean completion status
-   - `responses`: Object containing user responses
-   - `antiCheatFlags`: Object tracking violations
-
-3. **responses** (stored within exam_sessions)
-   - `answer`: User's text response
-   - `timestamp`: Response timestamp
-   - `keystrokeData`: Typing pattern analysis
-   - `aiAnalysis`: AI content detection results
-
-## Setup Instructions
-
-### 1. Firebase Configuration
-
-1. Create a new Firebase project at [Firebase Console](https://console.firebase.google.com/)
-2. Enable Firestore Database
-3. Get your Firebase configuration object
-4. Update `src/firebase.js` with your configuration:
-
-```javascript
-const firebaseConfig = {
-  apiKey: "your-api-key",
-  authDomain: "your-project.firebaseapp.com",
-  projectId: "your-project-id",
-  storageBucket: "your-project.appspot.com",
-  messagingSenderId: "123456789",
-  appId: "your-app-id"
-};
-```
-
-### 2. Firestore Security Rules
-
-Set up Firestore security rules to allow read/write access:
-
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if true;
-    }
-  }
-}
-```
-
-**Note**: For production, implement proper security rules based on your requirements.
-
-### 3. Installation
+**มีโดเมน ให้ Caddy ออกใบรับรอง HTTPS ให้** ชี้ DNS มาที่เครื่อง เปิดพอร์ต 80 และ 443 แล้วตั้ง `DOMAIN` ใน `.env`
 
 ```bash
-# Install dependencies
-npm install
+docker compose --profile tls up -d --build
+```
 
-# Start development server
-npm start
+**มี reverse proxy หรือ load balancer อยู่แล้ว** ให้ส่งต่อมาที่ `http://127.0.0.1:3000`
 
-# Build for production
+```bash
+docker compose up -d --build
+```
+
+`WEB_BIND` มีค่าเริ่มต้นเป็น `127.0.0.1` พอร์ต 3000 จึงเข้าได้จากในเครื่องเท่านั้น เพราะเป็น HTTP ที่ไม่เข้ารหัส
+ตั้งเป็น `0.0.0.0` เฉพาะเมื่อ proxy อยู่คนละเครื่องและเครือข่ายระหว่างกันเชื่อถือได้
+
+อย่าเปิด `https://localhost` จาก Caddy ในเบราว์เซอร์ที่ใช้พัฒนา header HSTS อาจทำให้เบราว์เซอร์ไม่ยอมเปิด `http://localhost:3000` อีก
+
+ถ้าขาดค่าที่จำเป็น container จะไม่เริ่มทำงาน และบอกชื่อตัวแปรที่ขาดใน `docker compose logs web`
+
+## โครงสร้างระบบ
+
+```text
+เบราว์เซอร์ ──HTTPS──> Caddy ──> web (nginx: ไฟล์เว็บ, config.js, security headers)
+     │
+     └──────HTTPS──> Firebase Authentication
+                     Cloud Firestore <── firestore.rules ตรวจทุกคำขอ
+```
+
+ไม่มี backend ของตัวเอง เบราว์เซอร์คุยกับ Firebase โดยตรง กฎทั้งหมดที่ต้องเชื่อถือได้จึงอยู่ใน `firestore.rules`
+
+Image เดียวใช้ได้ทุกสภาพแวดล้อม ค่า Firebase ถูกเขียนลง `/config.js` ตอน container เริ่มทำงาน เปลี่ยน `.env` แล้วสั่ง `docker compose up -d` ได้เลย ไม่ต้อง build ใหม่
+
+| ข้อมูล | เนื้อหา | ใครอ่านได้ |
+| --- | --- | --- |
+| `admins/{uid}` | รายชื่อผู้ดูแล แก้ได้จาก Console เท่านั้น | เจ้าของ uid |
+| `exams/{id}` | ชุดข้อสอบ | ผู้ดูแล |
+| `exam_sessions/{code}` | สถานะ คำตอบ และเหตุการณ์ของผู้เข้าสอบหนึ่งคน | ผู้ดูแล และเครื่องที่ผูกกับรหัส รหัสที่ยังไม่ผูกอ่านได้เมื่อรู้รหัส |
+| `exam_sessions/{code}/private/paper` | คำถาม | ผู้ดูแล และเจ้าของรหัสหลังเริ่มสอบจนกว่าจะส่ง |
+| `scores/{code}` | คะแนนและบันทึกผู้ตรวจ | ผู้ดูแล |
+
+## ความปลอดภัย
+
+บังคับที่ฝั่งเซิร์ฟเวอร์ แก้โค้ดในเบราว์เซอร์แล้วก็ข้ามไม่ได้
+
+- ผู้ดูแลต้องมีชื่อใน `admins` การมีบัญชีอย่างเดียวไม่ให้สิทธิ์ใด
+- รหัส 12 ตัวผูกกับเครื่องแรกที่เริ่มสอบ ย้ายเครื่องได้เมื่อผู้ดูแลปลดให้ โดยเวลาไม่เริ่มนับใหม่
+- เวลาเริ่มและเวลาหมดใช้นาฬิกาของเซิร์ฟเวอร์ หลังหมดเวลา 60 วินาทีจะแก้คำตอบไม่ได้
+- เมื่อบันทึกว่าผิดกติกาครบ 3 ครั้ง จะบันทึกคำตอบเพิ่มระหว่างสอบไม่ได้ ทำได้เพียงส่งข้อสอบ
+- ส่งแล้วแก้ไม่ได้ และผู้เข้าสอบอ่านคะแนนไม่ได้
+
+Container ของเว็บไม่ได้รันเป็น root ระบบไฟล์เป็นแบบอ่านอย่างเดียว ไม่มี Linux capability และ CSP อนุญาตให้ต่อเฉพาะโดเมนของ Firebase ที่ใช้
+
+### ข้อจำกัดของการป้องกันทุจริต
+
+การจับสลับแท็บ คัดลอก วาง และจังหวะพิมพ์ทำงานในเบราว์เซอร์ของผู้เข้าสอบ คนที่แก้โค้ดเป็นปิดการรายงานได้ และระบบมองไม่เห็นโทรศัพท์ เครื่องที่สอง หรือคนข้าง ๆ
+ใช้เป็นข้อมูลประกอบ ไม่ใช่หลักฐานตัดสิน การแจ้งสำนวนคล้าย AI ก็ผิดพลาดได้
+การสอบที่มีผลสำคัญควรมีผู้คุมสอบ หรือใช้เครื่องที่ล็อกให้เปิดได้เฉพาะหน้าสอบ
+
+รหัสสอบใช้แทนตัวผู้เข้าสอบ ใครได้รหัสไปก่อนก็เริ่มสอบแทนได้ จึงควรแจกเป็นรายคนใกล้เวลาสอบ
+
+## การดูแลระบบ
+
+**อัปเดต** ทำระหว่างรอบสอบ ใส่แท็กทุกครั้งเพื่อให้ย้อนกลับได้
+
+```bash
+git pull
+export WEB_TAG=$(git rev-parse --short HEAD)
+docker compose up -d --build     # เพิ่ม --profile tls หลัง compose ถ้าใช้ Caddy
+```
+
+บันทึก `WEB_TAG` ที่ใช้อยู่ลงใน `.env` ด้วย ไม่เช่นนั้นการสั่งครั้งต่อไปจะกลับไปใช้ `latest`
+ถ้า `firestore.rules` เปลี่ยน ให้ deploy กฎพร้อมกัน
+
+**ย้อนเวอร์ชัน** ดูแท็กที่มีด้วย `docker image ls exama-web`
+
+```bash
+WEB_TAG=<แท็กเดิม> docker compose up -d --no-build
+```
+
+กฎ Firestore ไม่ย้อนตาม image ต้อง deploy ไฟล์จาก commit เดียวกัน
+
+**สถานะและ log** log เก็บไฟล์ละ 10 MB ไม่เกิน 3 ไฟล์
+
+```bash
+docker compose ps                          # ต้องขึ้น healthy
+curl http://127.0.0.1:3000/healthz         # ต้องได้ ok
+docker compose logs -f web
+```
+
+`/healthz` บอกเพียงว่าเว็บเสิร์ฟไฟล์ได้ ไม่ได้ตรวจการเชื่อมต่อ Firebase
+
+**สำรองข้อมูล** ก่อนและหลังทุกรอบสอบ โปรเจกต์ต้องเปิด billing และ bucket ต้องอยู่ในภูมิภาคที่ใช้กับฐานข้อมูลได้
+
+```bash
+gcloud firestore export gs://<bucket> --project <project-id>
+gcloud firestore import gs://<bucket>/<โฟลเดอร์ที่ export สร้าง> --project <project-id>   # กู้คืน เขียนทับเอกสารที่ id ตรงกัน
+```
+
+ไฟล์สำรองมีคำตอบและชื่อผู้เข้าสอบ จำกัดสิทธิ์ของ bucket ให้เฉพาะผู้ที่จำเป็น บัญชีผู้ดูแลใน Authentication ไม่รวมอยู่ในไฟล์นี้
+ใบรับรองของ Caddy อยู่ใน volume `caddy-data` ถ้าหาย Caddy จะขอใหม่เอง
+
+## พัฒนาและทดสอบ
+
+```bash
+npm ci
+npm test                          # unit test
 npm run build
+docker compose -f compose.emulator.yaml --profile test run --rm rules-test   # ทดสอบกฎ Firestore
+WEB_TAG=test docker compose build web && docker/web/smoke-test.sh exama-web:test   # ทดสอบ image
 ```
 
-## Usage Guide
+การทดสอบกฎใช้ project id แยก จึงไม่ลบข้อมูลที่ใช้พัฒนา ถ้า `package-lock.json` เปลี่ยน ให้เพิ่ม `--build` หลัง `--rm` ซึ่งจะเริ่ม Emulator ใหม่ด้วย
 
-### For Administrators
-
-1. **Access Admin Panel**
-   - Navigate to `/admin` in your browser
-   - Sign in with your admin credentials (Firebase Authentication required)
-
-2. **Create an Exam**
-   - Click "Create New Exam" (or "Replace Current Exam" if one exists)
-   - Fill in exam details (title, description, time limit)
-   - Add questions (no keywords needed - manual scoring)
-   - Submit to create the exam (replaces any existing exam)
-
-3. **Generate User Exam IDs**
-   - Click "Generate User Exam ID" for the current exam
-   - Each click creates a unique ID for one student
-   - Share each ID with the respective student
-
-4. **View and Score Results**
-   - Click "View Results" to see all completed exams
-   - Review answers and manually assign scores
-   - Check anti-cheat violation reports for each student
-
-### For Students
-
-1. **Access Exam**
-   - Go to the main page
-   - Enter the user exam ID provided by administrator
-   - Click "Start Exam"
-
-2. **Taking the Exam**
-   - Read instructions carefully
-   - Answer questions in the text areas (typing only)
-   - Use navigation buttons to move between questions
-   - Monitor your progress and remaining time
-
-3. **Submission**
-   - Click "Submit Exam" when finished
-   - Exam auto-submits when time expires
-   - Cannot retake once submitted (one-time use per ID)
-
-## Anti-Cheat System Details
-
-### Detection Methods
-
-1. **Copy/Paste Prevention**
-   - Disabled via event handlers
-   - Attempts are logged and flagged
-
-2. **Tab Switching Detection**
-   - Uses `visibilitychange` event
-   - Logs each occurrence with timestamp
-
-3. **Focus Monitoring**
-   - Detects window blur/focus events
-   - Continuous monitoring every 5 seconds
-
-4. **Keystroke Analysis**
-   - Measures typing intervals
-   - Flags suspiciously consistent patterns
-   - Detects potential automated input
-
-5. **AI Content Detection**
-   - Analyzes text for AI-generated patterns
-   - Checks for formal language structures
-   - Flags responses for manual review
-
-6. **Browser Restrictions**
-   - Prevents developer tools access
-   - Disables context menu (right-click)
-   - Blocks common keyboard shortcuts
-
-### Violation Reporting
-
-All violations are stored in Firebase with:
-- Violation type and count
-- Timestamps
-- Session context
-- Keystroke analysis data
-
-## Security Considerations
-
-### For Production Use
-
-1. **Authentication**
-   - Implement admin authentication
-   - Add role-based access control
-
-2. **Firestore Security**
-   - Create proper security rules
-   - Implement user-based data access
-
-3. **Session Management**
-   - Add session expiration
-   - Implement session cleanup
-
-4. **Data Privacy**
-   - Add data encryption
-   - Implement GDPR compliance
-
-5. **Network Security**
-   - Use HTTPS only
-   - Implement rate limiting
-
-## File Structure
-
-```
-src/
-├── App.js                 # Main application component
-├── App.css               # Global styles
-├── index.js              # Application entry point
-├── firebase.js           # Firebase configuration
-├── examService.js        # Firebase service functions
-├── antiCheat.js          # Anti-cheat utilities
-├── Home.jsx              # Main user interface
-├── Home.css              # Home page styles
-├── Admin.jsx             # Admin panel component
-├── Admin.css             # Admin panel styles
-├── Exam.jsx              # Exam taking interface
-└── Exam.css              # Exam interface styles
-```
-
-## Browser Compatibility
-
-- Chrome 60+
-- Firefox 55+
-- Safari 12+
-- Edge 79+
-
-## Known Limitations
-
-1. **Mobile Devices**: Some anti-cheat features may not work on mobile browsers
-2. **Screen Recording**: Cannot prevent external screen recording software
-3. **Multiple Devices**: User could potentially use another device for assistance
-4. **Network Dependency**: Requires stable internet connection
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Support
-
-For issues and questions:
-1. Check the GitHub issues page
-2. Create a new issue with detailed description
-3. Include browser console errors if applicable
-
-## Future Enhancements
-
-- [ ] Multiple choice questions support
-- [ ] File upload capabilities
-- [ ] Advanced proctoring features
-- [ ] Automated grading system
-- [ ] Analytics dashboard
-- [ ] Mobile app version
-- [ ] Offline mode support
+CI รันทั้งสี่อย่างใน `.github/workflows/ci.yml`

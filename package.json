@@ -3,16 +3,19 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
+    "@fontsource/sarabun": "^6.0.2",
+    "firebase": "^10.7.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-router-dom": "^6.8.0",
-    "firebase": "^10.7.1",
-    "react-scripts": "5.0.1"
+    "react-router-dom": "^6.8.0"
   },
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
+    "test:rules": "node --test tests/*.test.mjs",
+    "docker:dev": "docker compose -f compose.emulator.yaml up -d --build",
+    "docker:prod": "docker compose up -d --build",
     "eject": "react-scripts eject"
   },
   "eslintConfig": {
@@ -32,5 +35,9 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "react-scripts": "5.0.1"
   }
 }

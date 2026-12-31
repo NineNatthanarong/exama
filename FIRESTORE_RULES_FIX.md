@@ -1,122 +1,44 @@
-# Firebase Security Rules Fix
+# Deploy กฎ Firestore
 
-## Problem
-You're getting a "Missing or insufficient permissions" error when trying to create exam sessions. This is because the default Firestore security rules are blocking write operations.
+กฎอยู่ใน `firestore.rules` และเป็นสิ่งเดียวที่กั้นข้อมูลสอบจากบุคคลภายนอก
+ห้ามใช้ `allow read, write: if true` แม้ชั่วคราว เพราะทุกคนที่เปิดเว็บได้จะอ่านข้อสอบและแก้คำตอบได้ทั้งหมด
 
-## Solution
-You need to update your Firestore security rules to allow the examination system to function properly.
+## คำสั่ง
 
-### Step 1: Access Firestore Rules
-
-1. Go to the [Firebase Console](https://console.firebase.google.com/)
-2. Select your project: `ai-test-fe978`
-3. Navigate to **Firestore Database** from the left sidebar
-4. Click on the **Rules** tab
-
-### Step 2: Update Security Rules
-
-Replace the current rules with the following configuration:
-
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    
-    // Exams collection - only authenticated users (admins) can read/write
-    match /exams/{examId} {
-      allow read, write: if request.auth != null;
-    }
-    
-    // Exam sessions - allow public read/write for students to access exams
-    // In production, you may want to implement more specific rules
-    match /exam_sessions/{sessionId} {
-      allow read, write: if true;
-    }
-    
-    // Alternative more secure rules (uncomment if you want stricter security):
-    // match /exam_sessions/{sessionId} {
-    //   // Allow authenticated users (admins) full access
-    //   allow read, write: if request.auth != null;
-    //   // Allow unauthenticated users to read and update existing sessions
-    //   allow read, update: if true;
-    //   // Prevent unauthenticated users from creating new sessions
-    //   allow create: if false;
-    // }
-  }
-}
+```bash
+npx firebase-tools login
+npx firebase-tools deploy --only firestore:rules --project <project-id>
 ```
 
-### Step 3: For Development/Testing (Temporary)
+กฎใหม่อาจใช้เวลาประมาณหนึ่งนาทีกว่าจะมีผล ดูกฎที่ใช้อยู่และประวัติได้ที่ **Firestore Database > Rules**
 
-If you want to quickly test without restrictions, you can temporarily use these open rules:
+ทดสอบก่อน deploy ทุกครั้ง
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if true;
-    }
-  }
-}
+```bash
+docker compose -f compose.emulator.yaml --profile test run --rm rules-test
 ```
 
-**⚠️ Warning: Do NOT use open rules in production!**
+## โปรเจกต์ที่ใช้ระบบรุ่นเก่าอยู่
 
-### Step 4: Apply the Rules
+ทำระหว่างรอบสอบ ขณะไม่มีใครกำลังสอบ และต้องเรียงตามนี้
 
-1. Copy the rules code above
-2. Paste it into the Firebase Console Rules editor
-3. Click **Publish** to apply the changes
-4. Wait a few moments for the rules to propagate
+1. **สำรองข้อมูล** ตามหัวข้อการดูแลระบบใน [README.md](README.md)
+2. **เพิ่ม `admins/{uid}` ให้ผู้ดูแลเดิมทุกคน** ตามข้อ 3 ใน [FIREBASE_AUTH_SETUP.md](FIREBASE_AUTH_SETUP.md) ถ้า deploy กฎก่อน ผู้ดูแลจะเข้าใช้งานไม่ได้จนกว่าจะเพิ่ม
+3. **เปิด Anonymous** ใน Authentication
+4. **Deploy กฎและเว็บใหม่ต่อกันทันที** เว็บเก่าใช้กับกฎใหม่ไม่ได้ และเว็บใหม่ใช้กับกฎเก่าไม่ปลอดภัย
 
-### Step 5: Test the Application
+   ```bash
+   npx firebase-tools deploy --only firestore:rules --project <project-id>
+   docker compose up -d --build
+   ```
 
-1. Go back to your application
-2. Try generating a user exam ID again
-3. The error should be resolved
+   เพิ่ม `--profile tls` หลัง `docker compose` ถ้าใช้ Caddy
 
-## Recommended Production Rules
+5. **ตรวจ** เข้าสู่ระบบผู้ดูแล ออกรหัสหนึ่งรหัส ลองสอบและส่ง แล้วลบรหัสทดสอบ
 
-For production use, implement these more secure rules:
+ผลกับข้อมูลเดิม
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    
-    // Exams - only authenticated admins
-    match /exams/{examId} {
-      allow read, write: if request.auth != null;
-    }
-    
-    // Exam sessions - controlled access
-    match /exam_sessions/{sessionId} {
-      // Admins can do everything
-      allow read, write: if request.auth != null;
-      
-      // Students can read their own session and update responses
-      allow read: if resource.data.sessionId == request.query.sessionId;
-      allow update: if resource.data.sessionId == request.query.sessionId 
-                    && !('isCompleted' in request.resource.data) 
-                    && resource.data.isCompleted == false;
-    }
-  }
-}
-```
+- รหัสเก่า 9 ตัวที่ยังสอบไม่เสร็จใช้ไม่ได้อีก ต้องออกรหัสใหม่
+- ผลสอบเก่าที่ส่งแล้วยังเปิดดูได้
 
-## Why This Happened
-
-1. **Default Security**: Firebase Firestore starts with restrictive security rules
-2. **Authentication Context**: The exam session creation happens in an admin context, but students also need to access sessions
-3. **Mixed Access Patterns**: Your app has both authenticated (admin) and unauthenticated (student) users
-
-## Quick Fix Steps
-
-1. ✅ Go to Firebase Console → Firestore → Rules
-2. ✅ Use the development rules above (temporarily)
-3. ✅ Click Publish
-4. ✅ Test your application
-5. ✅ Implement proper production rules later
-
-After applying these rules, your application should work correctly without permission errors.
+ถ้าต้องย้อนกลับ ให้ย้อนทั้งกฎและเว็บไปที่ commit เดียวกัน กฎรุ่นเก่าเปิดข้อมูลให้ทุกคน จึงไม่ควรย้อนกฎขณะมีข้อสอบหรือคำตอบอยู่ในระบบ
