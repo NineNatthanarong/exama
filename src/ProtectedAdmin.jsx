@@ -1,69 +1,94 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthService } from './authService';
 import Login from './Login';
 import Admin from './Admin';
+import { Loading, useToast } from './ui';
+import { COPY_FAILED, copyText } from './adminView';
 
 const ProtectedAdmin = () => {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [{ status, user }, setState] = useState({ status: 'checking' });
+  const [attempt, setAttempt] = useState(0);
+  const toast = useToast();
 
   useEffect(() => {
-    // Listen to authentication state changes
-    const unsubscribe = AuthService.onAuthStateChanged((user) => {
-      setUser(user);
-      setLoading(false);
+    let latest = 0;
+    const unsubscribe = AuthService.onAuthStateChanged(async (nextUser) => {
+      const check = ++latest;
+      if (!nextUser) {
+        setState({ status: 'signedOut' });
+        return;
+      }
+      setState({ status: 'checking', user: nextUser });
+      let result;
+      try {
+        result = (await AuthService.isAdmin(nextUser)) ? 'admin' : 'denied';
+      } catch (error) {
+        console.error('Admin check failed:', error);
+        result = 'error';
+      }
+      if (check === latest) setState({ status: result, user: nextUser });
     });
+    return () => {
+      latest = -1;
+      unsubscribe();
+    };
+  }, [attempt]);
 
-    // Cleanup subscription on unmount
-    return () => unsubscribe();
-  }, []);
-
-  const handleLoginSuccess = (user) => {
-    setUser(user);
+  const retry = () => {
+    setState({ status: 'checking' });
+    setAttempt((n) => n + 1);
   };
 
-  // Show loading spinner while checking auth state
-  if (loading) {
-    return (
-      <div style={{
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        minHeight: '100vh',
-        background: '#f8f9fa'
-      }}>
-        <div style={{
-          padding: '20px',
-          textAlign: 'center'
-        }}>
-          <div style={{
-            width: '40px',
-            height: '40px',
-            border: '4px solid #e3e3e3',
-            borderTop: '4px solid #007bff',
-            borderRadius: '50%',
-            animation: 'spin 1s linear infinite',
-            margin: '0 auto 20px'
-          }}></div>
-          <p>Loading...</p>
-          <style>{`
-            @keyframes spin {
-              0% { transform: rotate(0deg); }
-              100% { transform: rotate(360deg); }
-            }
-          `}</style>
-        </div>
-      </div>
-    );
-  }
+  const signOut = async () => {
+    try {
+      await AuthService.signOut();
+    } catch (error) {
+      console.error('Sign out failed:', error);
+      toast('ออกจากระบบไม่สำเร็จ กรุณาลองใหม่', 'error');
+    }
+  };
 
-  // Show login form if user is not authenticated
-  if (!user) {
-    return <Login onLoginSuccess={handleLoginSuccess} />;
-  }
+  const copyUid = async () => {
+    if (await copyText(user.uid)) toast('คัดลอก UID แล้ว');
+    else toast(COPY_FAILED, 'error');
+  };
 
-  // Show admin panel if user is authenticated
-  return <Admin />;
+  if (status === 'checking') return <Loading label="กำลังตรวจสอบสิทธิ์…" />;
+  if (status === 'signedOut') return <Login />;
+  if (status === 'admin') return <Admin key={user.uid} user={user} onSignOut={signOut} />;
+
+  return (
+    <main className="login-page">
+      <section className="panel login-panel" role="alert">
+        {status === 'denied' ? (
+          <>
+            <h1>บัญชีนี้ไม่มีสิทธิ์ผู้ดูแล</h1>
+            <p>
+              เข้าสู่ระบบด้วย {user.email} แล้ว แต่บัญชีนี้ยังไม่อยู่ในรายชื่อผู้ดูแล ส่ง UID ด้านล่างให้เจ้าของระบบเพื่อขอสิทธิ์
+            </p>
+            <p className="login-uid">
+              <span className="muted small">UID</span>
+              <span className="code">{user.uid}</span>
+            </p>
+            <div className="login-actions">
+              <button type="button" className="btn btn-primary" onClick={copyUid}>คัดลอก UID</button>
+              <button type="button" className="btn btn-secondary" onClick={retry}>ตรวจสอบอีกครั้ง</button>
+              <button type="button" className="btn btn-quiet" onClick={signOut}>ออกจากระบบ</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h1>ตรวจสอบสิทธิ์ไม่สำเร็จ</h1>
+            <p>ติดต่อฐานข้อมูลไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่</p>
+            <div className="login-actions">
+              <button type="button" className="btn btn-primary" onClick={retry}>ลองใหม่</button>
+              <button type="button" className="btn btn-quiet" onClick={signOut}>ออกจากระบบ</button>
+            </div>
+          </>
+        )}
+      </section>
+    </main>
+  );
 };
 
 export default ProtectedAdmin;

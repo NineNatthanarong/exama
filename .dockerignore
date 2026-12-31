@@ -1,0 +1,9 @@
+# Allowlist: a new file (.env, exports, keys) never reaches the build by accident.
+*
+!package.json
+!package-lock.json
+!public
+!src
+!docker/web
+**/.DS_Store
+**/.env*

@@ -1,302 +1,194 @@
-/* Admin Panel Styles */
-.admin-container {
-  max-width: 1200px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.admin-header { background: var(--board); color: #fff; }
+.admin-header-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  max-width: 1240px;
   margin: 0 auto;
-  padding: 20px;
-  background: #f8f9fa;
-  min-height: 100vh;
+  padding: var(--s3) var(--s4);
 }
+.admin-header h1 { flex: 1 0 auto; font-size: 20px; }
+.admin-email { overflow-wrap: anywhere; }
+.admin-header :focus-visible { outline-color: #fff; }
 
-.admin-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 30px;
-  background: white;
-  padding: 20px 30px;
-  border-radius: 12px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-}
+.admin-main { max-width: 1240px; margin: 0 auto; padding: var(--s5) var(--s4) var(--s7); }
+.admin-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); margin-bottom: var(--s4); }
+.admin-select { flex: 1 1 280px; min-width: 0; }
+.admin-select label { font-weight: 600; }
+.admin-empty { display: grid; justify-items: start; gap: var(--s3); }
+.admin-load-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); }
+.admin-confirm-notice { margin-top: var(--s3); }
+.admin-confirm-notice ul { padding-left: var(--s5); }
 
-.admin-header h1 {
-  color: #333;
-  font-size: 2.2rem;
+.admin-exam { overflow-wrap: anywhere; }
+.admin-exam-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.admin-exam-description { margin: var(--s1) 0 var(--s2); max-width: 75ch; white-space: pre-wrap; }
+
+.admin-tabs { display: flex; gap: var(--s5); margin: var(--s5) 0 var(--s4); border-bottom: 1px solid var(--line-strong); }
+.admin-tab {
+  min-height: 44px;
+  margin-bottom: -1px;
+  padding: 0 var(--s1);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
   font-weight: 600;
-  margin: 0;
+  cursor: pointer;
+}
+.admin-tab:hover { color: var(--ink); }
+.admin-tab[aria-current] { border-color: var(--board); color: var(--board); }
+
+/* Lists shared by the candidate and grading views */
+.list-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); margin-bottom: var(--s4); }
+.list-search { flex: 1 1 240px; }
+.list-summary { flex: 1; align-self: center; font-weight: 600; }
+.list-note { margin-bottom: var(--s4); }
+.list-empty { padding: var(--s6) 0; text-align: center; }
+.list-danger { margin-top: var(--s5); padding-top: var(--s3); border-top: 1px solid var(--line); }
+
+.filter-row { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s4); }
+.filter-button {
+  min-height: 36px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.filter-button:hover { background: var(--board-tint); }
+.filter-button[aria-pressed='true'] { border-color: var(--board); background: var(--board); color: #fff; font-weight: 600; }
+
+.list-table { width: 100%; border-collapse: collapse; }
+.list-table th {
+  padding: var(--s2) var(--s2);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink-soft);
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+}
+.list-table td { padding: var(--s3) var(--s2); border-bottom: 1px solid var(--line); vertical-align: top; }
+.cell-name { font-weight: 600; overflow-wrap: anywhere; }
+.cell-action { text-align: right; }
+
+@media (max-width: 1080px) {
+  .list-table, .list-table tbody, .list-table tr { display: block; }
+  .list-table thead { display: none; }
+  .list-table tr { padding: var(--s3) 0; border-top: 1px solid var(--line-strong); }
+  .list-table td {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    column-gap: var(--s3);
+    justify-items: start;
+    padding: var(--s1) 0;
+    border: 0;
+  }
+  /* Keeps the label alone in the first column when a cell has several children. */
+  .list-table td > * { grid-column: 2; }
+  .list-table td::before { content: attr(data-label); grid-area: 1 / 1; color: var(--ink-soft); font-size: 14px; font-weight: 400; }
+  .list-table .cell-action { display: block; padding-top: var(--s2); text-align: left; }
+  .list-table .cell-action::before { content: none; }
 }
 
-.admin-user-info {
+/* Dialog contents */
+.issue-mode { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin-bottom: var(--s4); border: 0; }
+.issue-mode label { display: inline-flex; align-items: center; gap: var(--s2); min-height: 36px; }
+.issue-mode input { width: 18px; height: 18px; accent-color: var(--board); }
+.issued-codes {
+  max-height: 40vh;
+  margin: var(--s3) 0;
+  overflow-y: auto;
+  border-block: 1px solid var(--line);
+  list-style: none;
+}
+.issued-codes li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s3); padding: var(--s2) 0; overflow-wrap: anywhere; }
+.issued-codes li + li { border-top: 1px solid var(--line); }
+.manage-note { margin-top: var(--s3); }
+.manage-group { margin-top: var(--s5); }
+.manage-buttons { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.manage-group .manage-buttons { margin-top: var(--s2); }
+.delete-all-confirm { margin-top: var(--s4); }
+
+/* Exam form */
+.exam-form { max-width: 860px; margin: 0 auto; }
+.exam-form-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); }
+.exam-form-number { max-width: 220px; }
+.exam-form-questions { margin-top: var(--s3); list-style: none; }
+.exam-form-question { padding: var(--s4) 0; border-top: 1px solid var(--line); }
+.exam-form-question-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s3); margin-bottom: var(--s2); }
+.exam-form-questions + .btn { margin-bottom: var(--s5); }
+.exam-form-footer,
+.grade-footer {
+  position: sticky;
+  bottom: 0;
   display: flex;
-  align-items: center;
-  gap: 15px;
-}
-
-.admin-user-info span {
-  color: #666;
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-.logout-btn {
-  padding: 8px 16px;
-  font-size: 0.9rem;
-}
-
-.admin-actions {
-  text-align: center;
-  margin-bottom: 30px;
-  display: flex;
-  justify-content: center;
-  gap: 15px;
   flex-wrap: wrap;
-}
-
-.create-exam-form {
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  padding: 30px;
-  margin-bottom: 40px;
-}
-
-.create-exam-form h2 {
-  color: #333;
-  margin-bottom: 25px;
-  font-size: 1.8rem;
-}
-
-.questions-section {
-  margin-top: 30px;
-}
-
-.questions-section h3 {
-  color: #333;
-  margin-bottom: 20px;
-  font-size: 1.5rem;
-}
-
-.question-form {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 20px;
-}
-
-.question-header {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 15px;
+  gap: var(--s2);
+  margin: 0 calc(-1 * var(--s5)) calc(-1 * var(--s5));
+  padding: var(--s3) var(--s5);
+  border-top: 1px solid var(--line-strong);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--paper);
 }
+.exam-form-footer p,
+.grade-footer p { flex: 1 1 200px; }
 
-.question-header h4 {
-  color: #333;
-  font-size: 1.2rem;
-  margin: 0;
-}
-
-.form-actions {
-  text-align: center;
-  margin-top: 30px;
-  padding-top: 20px;
-  border-top: 1px solid #e9ecef;
-}
-
-.current-exam {
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  padding: 30px;
-  margin-bottom: 40px;
-}
-
-.current-exam h2 {
-  color: #333;
-  margin-bottom: 25px;
-  font-size: 1.8rem;
-}
-
-.no-exam {
-  text-align: center;
-  padding: 40px;
-  color: #666;
-  font-size: 1.1rem;
-  background: #f8f9fa;
-  border-radius: 8px;
-}
-
-.exams-list {
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  padding: 30px;
-  margin-bottom: 40px;
-}
-
-.exams-list h2 {
-  color: #333;
-  margin-bottom: 25px;
-  font-size: 1.8rem;
-}
-
-.exam-card {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 20px;
-  transition: box-shadow 0.3s ease;
-}
-
-.exam-card:hover {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-.exam-card h3 {
-  color: #333;
-  margin-bottom: 10px;
-  font-size: 1.4rem;
-}
-
-.exam-card p {
-  color: #666;
-  margin-bottom: 8px;
-  line-height: 1.5;
-}
-
-.exam-actions {
-  margin-top: 15px;
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.exam-results {
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  padding: 30px;
-  margin-top: 40px;
-}
-
-.exam-results h2 {
-  color: #333;
-  margin-bottom: 25px;
-  font-size: 1.8rem;
-}
-
-.results-list {
+/* Grading */
+.grade-back { margin: 0 0 var(--s2) calc(-1 * var(--s2)); }
+.grade-heading { margin-bottom: var(--s3); font-size: 21px; overflow-wrap: anywhere; }
+.grade-heading:focus { outline: none; }
+.grade-summary {
   display: grid;
-  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s3) var(--s5);
+  padding: var(--s4);
+  background: var(--desk);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
 }
-
-.result-card {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 20px;
+.grade-summary dt { color: var(--ink-soft); font-size: 14px; }
+.grade-summary dd { font-weight: 600; }
+.grade-violations { color: var(--pen); }
+.grade-fields { min-width: 0; border: 0; }
+.grade-questions { list-style: none; }
+.grade-question { padding: var(--s5) 0; border-bottom: 1px solid var(--line); }
+.grade-text { max-width: 75ch; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.grade-answer {
+  margin: var(--s3) 0;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
+.grade-blank { color: var(--ink-soft); background: var(--desk); }
+.grade-hint { margin-bottom: var(--s3); }
+.grade-points { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.grade-points label { font-weight: 600; }
+.grade-points .input { width: 104px; }
+.grade-points .error-message { width: 100%; margin: 0; }
+.grade-questions + .form-group { margin-top: var(--s5); }
 
-.result-card h4 {
-  color: #333;
-  margin-bottom: 15px;
-  font-size: 1.2rem;
-}
-
-.result-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-}
-
-.result-header h4 {
-  margin: 0;
-  flex: 1;
-}
-
-.delete-response-btn {
-  padding: 6px 12px;
-  font-size: 0.85rem;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.2s ease;
-}
-
-.delete-response-btn:hover {
-  background-color: #c82333 !important;
-  transform: translateY(-1px);
-}
-
-.result-card p {
-  color: #666;
-  margin-bottom: 8px;
-  font-size: 0.9rem;
-}
-
-.responses {
-  margin-top: 15px;
-  padding-top: 15px;
-  border-top: 1px solid #dee2e6;
-}
-
-.responses h5 {
-  color: #333;
-  margin-bottom: 10px;
-  font-size: 1rem;
-}
-
-.response {
-  background: white;
-  border: 1px solid #dee2e6;
-  border-radius: 4px;
-  padding: 10px;
-  margin-bottom: 8px;
-  font-size: 0.9rem;
-}
-
-.response strong {
-  color: #333;
-  margin-right: 8px;
-}
-
-@media (max-width: 768px) {
-  .admin-container {
-    padding: 15px;
-  }
-  
-  .admin-header {
-    flex-direction: column;
-    gap: 15px;
-    text-align: center;
-    padding: 20px;
-  }
-  
-  .admin-header h1 {
-    font-size: 1.8rem;
-  }
-  
-  .admin-user-info {
-    flex-direction: column;
-    gap: 10px;
-  }
-  
-  .create-exam-form,
-  .exams-list,
-  .exam-results {
-    padding: 20px;
-  }
-  
-  .question-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-  }
-  
-  .exam-actions {
-    justify-content: center;
-  }
+@media (max-width: 700px) {
+  /* A pinned bar with several buttons would cover most of a phone screen. */
+  .exam-form-footer,
+  .grade-footer { position: static; }
+  .grade-footer .btn,
+  .exam-form-footer .btn { flex: 1 1 auto; }
 }

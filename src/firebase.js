@@ -1,45 +1,41 @@
-// Import the functions you need from the SDKs you need
 import { initializeApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
+import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import {
+  initializeAuth,
+  connectAuthEmulator,
+  browserLocalPersistence
+} from 'firebase/auth';
 
-// Your web app's Firebase configuration from environment variables
+// The container writes window.__ENV__ at start (/config.js); `npm start` uses .env.
+const env = (name) => window.__ENV__?.[name] || process.env[name] || '';
+
 const firebaseConfig = {
-  apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
-  authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.REACT_APP_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.REACT_APP_FIREBASE_APP_ID,
-  measurementId: process.env.REACT_APP_FIREBASE_MEASUREMENT_ID
+  apiKey: env('REACT_APP_FIREBASE_API_KEY'),
+  authDomain: env('REACT_APP_FIREBASE_AUTH_DOMAIN'),
+  projectId: env('REACT_APP_FIREBASE_PROJECT_ID'),
+  storageBucket: env('REACT_APP_FIREBASE_STORAGE_BUCKET'),
+  messagingSenderId: env('REACT_APP_FIREBASE_MESSAGING_SENDER_ID'),
+  appId: env('REACT_APP_FIREBASE_APP_ID')
 };
 
-// Validate that all required environment variables are present
-const requiredEnvVars = [
-  'REACT_APP_FIREBASE_API_KEY',
-  'REACT_APP_FIREBASE_AUTH_DOMAIN',
-  'REACT_APP_FIREBASE_PROJECT_ID',
-  'REACT_APP_FIREBASE_STORAGE_BUCKET',
-  'REACT_APP_FIREBASE_MESSAGING_SENDER_ID',
-  'REACT_APP_FIREBASE_APP_ID'
-];
-
-const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
-
-if (missingEnvVars.length > 0) {
-  throw new Error(
-    `Missing required Firebase environment variables: ${missingEnvVars.join(', ')}\n` +
-    'Please check your .env file and ensure all required variables are set.'
-  );
+const missing = ['apiKey', 'authDomain', 'projectId', 'appId'].filter((key) => !firebaseConfig[key]);
+if (missing.length > 0) {
+  throw new Error(`Missing Firebase configuration: ${missing.join(', ')}. Check your .env file.`);
 }
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
+// Firebase keeps one signed-in user per app. Two apps stop a candidate's anonymous
+// sign-in from logging out an admin who uses the same browser.
+const connect = (name) => {
+  const app = initializeApp(firebaseConfig, name);
+  const auth = initializeAuth(app, { persistence: browserLocalPersistence });
+  const db = getFirestore(app);
+  const emulatorHost = env('REACT_APP_EMULATOR_HOST');
+  if (emulatorHost) {
+    connectAuthEmulator(auth, `http://${emulatorHost}:9099`, { disableWarnings: true });
+    connectFirestoreEmulator(db, emulatorHost, 8080);
+  }
+  return { auth, db };
+};
 
-// Initialize Firestore
-export const db = getFirestore(app);
-
-// Initialize Firebase Authentication
-export const auth = getAuth(app);
-
-export default app;
+export const { auth, db } = connect('admin');
+export const { auth: studentAuth, db: studentDb } = connect('student');

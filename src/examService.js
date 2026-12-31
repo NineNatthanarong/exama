@@ -1,255 +1,259 @@
-import { db } from './firebase';
-import { 
-  collection, 
-  doc, 
-  addDoc, 
-  getDoc, 
-  getDocs,
-  updateDoc, 
-  deleteDoc,
-  query, 
-  where,
+import { auth, db, studentAuth, studentDb } from './firebase';
+import { signInAnonymously } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocsFromServer,
+  increment,
+  onSnapshot,
   orderBy,
-  serverTimestamp 
+  query,
+  runTransaction,
+  serverTimestamp,
+  updateDoc,
+  where,
+  writeBatch
 } from 'firebase/firestore';
+import { EMPTY_FLAGS, generateCode } from './session';
 
-// Collections
 export const COLLECTIONS = {
   EXAMS: 'exams',
   EXAM_SESSIONS: 'exam_sessions',
-  RESPONSES: 'responses'
+  SCORES: 'scores'
 };
 
-// Exam Service
+export const MAX_CODES_PER_BATCH = 100;
+
+const withId = (snapshot) => ({ id: snapshot.id, ...snapshot.data() });
+const sessionRef = (code) => doc(db, COLLECTIONS.EXAM_SESSIONS, code);
+const paperRef = (code) => doc(db, COLLECTIONS.EXAM_SESSIONS, code, 'private', 'paper');
+
+// Admin side. Every call is authorised by the allowlist in firestore.rules.
 export class ExamService {
-  
-  // Create a new exam
-  static async createExam(examData) {
-    try {
-      const examRef = await addDoc(collection(db, COLLECTIONS.EXAMS), {
-        ...examData,
-        createdAt: serverTimestamp(),
-        isActive: true
-      });
-      return examRef.id;
-    } catch (error) {
-      console.error('Error creating exam:', error);
-      throw error;
-    }
-  }
-
-  // Get exam by ID
-  static async getExam(examId) {
-    try {
-      const examDoc = await getDoc(doc(db, COLLECTIONS.EXAMS, examId));
-      if (examDoc.exists()) {
-        return { id: examDoc.id, ...examDoc.data() };
-      }
-      return null;
-    } catch (error) {
-      console.error('Error getting exam:', error);
-      throw error;
-    }
-  }
-
-  // Get all exams
   static async getAllExams() {
-    try {
-      const q = query(collection(db, COLLECTIONS.EXAMS), orderBy('createdAt', 'desc'));
-      const querySnapshot = await getDocs(q);
-      return querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-    } catch (error) {
-      console.error('Error getting exams:', error);
-      throw error;
+    const snapshot = await getDocsFromServer(query(collection(db, COLLECTIONS.EXAMS), orderBy('createdAt', 'desc')));
+    return snapshot.docs.map(withId);
+  }
+
+  // Publishes a new exam and retires every active one in a single write. Asks the server which
+  // are active, because another admin may have published since this page loaded.
+  static async publishExam({ title, description, timeLimit, questions }) {
+    const active = await getDocsFromServer(
+      query(collection(db, COLLECTIONS.EXAMS), where('isActive', '==', true))
+    );
+    const batch = writeBatch(db);
+    active.forEach((exam) => batch.update(exam.ref, { isActive: false, updatedAt: serverTimestamp() }));
+    const examRef = doc(collection(db, COLLECTIONS.EXAMS));
+    batch.set(examRef, {
+      title,
+      description,
+      timeLimit: Number(timeLimit),
+      questions,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      createdBy: auth.currentUser.uid
+    });
+    await batch.commit();
+    return examRef.id;
+  }
+
+  // names: one entry per candidate, '' when unnamed. Returns [{ code, studentName }].
+  static async createExamSessions(exam, names) {
+    if (names.length > MAX_CODES_PER_BATCH) {
+      throw new Error(`At most ${MAX_CODES_PER_BATCH} codes per batch`);
     }
-  }
-
-  // Update exam
-  static async updateExam(examId, updates) {
-    try {
-      await updateDoc(doc(db, COLLECTIONS.EXAMS, examId), {
-        ...updates,
-        updatedAt: serverTimestamp()
-      });
-    } catch (error) {
-      console.error('Error updating exam:', error);
-      throw error;
-    }
-  }
-
-  // Generate unique exam session ID
-  static generateSessionId() {
-    return Math.random().toString(36).substr(2, 9).toUpperCase();
-  }
-
-  // Create exam session
-  static async createExamSession(examId, sessionId) {
-    try {
-      const sessionRef = await addDoc(collection(db, COLLECTIONS.EXAM_SESSIONS), {
-        examId,
-        sessionId,
-        startTime: serverTimestamp(),
+    const current = await getDocFromServer(doc(db, COLLECTIONS.EXAMS, exam.id));
+    if (!current.data()?.isActive) throw Object.assign(new Error('Exam is closed'), { code: 'exam-closed' });
+    const batch = writeBatch(db);
+    const created = names.map((studentName) => ({ code: generateCode(), studentName }));
+    created.forEach(({ code, studentName }) => {
+      batch.set(sessionRef(code), {
+        examId: exam.id,
+        sessionId: code,
+        examTitle: exam.title,
+        examDescription: exam.description,
+        questionCount: exam.questions.length,
+        timeLimit: Number(exam.timeLimit),
+        extraMinutes: 0,
+        studentName,
+        studentUid: null,
+        startTime: null,
+        completedAt: null,
+        submitReason: null,
         isCompleted: false,
-        isActive: true,
-        isUsed: false, // Track if session has been accessed
         responses: {},
-        antiCheatFlags: {
-          tabSwitches: 0,
-          copyAttempts: 0,
-          pasteAttempts: 0,
-          focusLost: 0,
-          suspiciousKeystrokes: 0,
-          devTools: 0
-        }
-      });
-      return sessionRef.id;
-    } catch (error) {
-      console.error('Error creating exam session:', error);
-      throw error;
-    }
-  }
-
-  // Get exam session by session ID
-  static async getExamSession(sessionId) {
-    try {
-      const q = query(
-        collection(db, COLLECTIONS.EXAM_SESSIONS), 
-        where('sessionId', '==', sessionId)
-      );
-      const querySnapshot = await getDocs(q);
-      if (!querySnapshot.empty) {
-        const sessionDoc = querySnapshot.docs[0];
-        const sessionData = sessionDoc.data();
-        
-        // Check if session is already used
-        if (sessionData.isUsed) {
-          throw new Error('This User Exam ID has already been used and cannot be used again.');
-        }
-        
-        // Check if session is completed
-        if (sessionData.isCompleted) {
-          throw new Error('This exam session has already been completed.');
-        }
-        
-        // Mark session as used
-        await updateDoc(sessionDoc.ref, {
-          isUsed: true,
-          firstAccessTime: serverTimestamp()
-        });
-        
-        return { id: sessionDoc.id, ...sessionData, isUsed: true };
-      }
-      return null;
-    } catch (error) {
-      console.error('Error getting exam session:', error);
-      throw error;
-    }
-  }
-
-  // Update exam session
-  static async updateExamSession(sessionDocId, updates) {
-    try {
-      await updateDoc(doc(db, COLLECTIONS.EXAM_SESSIONS, sessionDocId), {
-        ...updates,
+        antiCheatFlags: EMPTY_FLAGS,
+        violationCount: 0,
+        createdAt: serverTimestamp(),
         lastUpdated: serverTimestamp()
       });
-    } catch (error) {
-      console.error('Error updating exam session:', error);
-      throw error;
-    }
+      // Kept apart so a candidate cannot read the questions before the clock starts.
+      batch.set(paperRef(code), { questions: exam.questions });
+    });
+    await batch.commit();
+    return created;
   }
 
-  // Save response
-  static async saveResponse(sessionDocId, questionIndex, response, keystrokeData) {
-    try {
-      const sessionRef = doc(db, COLLECTIONS.EXAM_SESSIONS, sessionDocId);
-      const sessionDoc = await getDoc(sessionRef);
-      
-      if (sessionDoc.exists()) {
-        const currentResponses = sessionDoc.data().responses || {};
-        currentResponses[questionIndex] = {
-          answer: response,
-          timestamp: serverTimestamp(),
-          keystrokeData: keystrokeData
-        };
-
-        await updateDoc(sessionRef, {
-          responses: currentResponses,
-          lastUpdated: serverTimestamp()
-        });
-      }
-    } catch (error) {
-      console.error('Error saving response:', error);
-      throw error;
-    }
+  static watchSessions(examId, onData, onError) {
+    return onSnapshot(
+      query(collection(db, COLLECTIONS.EXAM_SESSIONS), where('examId', '==', examId)),
+      (snapshot) => onData(snapshot.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))),
+      onError
+    );
   }
 
-  // Complete exam session
-  static async completeExamSession(sessionDocId) {
-    try {
-      await updateDoc(doc(db, COLLECTIONS.EXAM_SESSIONS, sessionDocId), {
-        isCompleted: true,
-        completedAt: serverTimestamp(),
-        isActive: false
+  static extendTime(session, minutes) {
+    return updateDoc(sessionRef(session.id), { extraMinutes: increment(minutes) });
+  }
+
+  // Lets the candidate continue on another device; answers and start time are kept.
+  static releaseDevice(session) {
+    return updateDoc(sessionRef(session.id), { studentUid: null });
+  }
+
+  static forceSubmit(session) {
+    return updateDoc(sessionRef(session.id), {
+      isCompleted: true,
+      completedAt: serverTimestamp(),
+      submitReason: 'admin'
+    });
+  }
+
+  static async deleteExamSessions(ids) {
+    // Three deletes per session; 100 sessions stay under the 500-write batch limit.
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + 100).forEach((id) => {
+        batch.delete(paperRef(id));
+        batch.delete(doc(db, COLLECTIONS.SCORES, id));
+        batch.delete(sessionRef(id));
       });
-    } catch (error) {
-      console.error('Error completing exam session:', error);
-      throw error;
+      await batch.commit();
     }
   }
 
-  // Get exam results
-  static async getExamResults(examId) {
-    try {
-      const q = query(
-        collection(db, COLLECTIONS.EXAM_SESSIONS),
-        where('examId', '==', examId),
-        where('isCompleted', '==', true)
-      );
-      const querySnapshot = await getDocs(q);
-      return querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-    } catch (error) {
-      console.error('Error getting exam results:', error);
-      throw error;
-    }
+  static watchScores(examId, onData, onError) {
+    return onSnapshot(
+      query(collection(db, COLLECTIONS.SCORES), where('examId', '==', examId)),
+      (snapshot) => onData(Object.fromEntries(snapshot.docs.map((d) => [d.id, d.data()]))),
+      onError
+    );
   }
 
-  // Record anti-cheat violation
-  static async recordAntiCheatViolation(sessionDocId, violationType) {
-    try {
-      const sessionRef = doc(db, COLLECTIONS.EXAM_SESSIONS, sessionDocId);
-      const sessionDoc = await getDoc(sessionRef);
-      
-      if (sessionDoc.exists()) {
-        const currentFlags = sessionDoc.data().antiCheatFlags || {};
-        currentFlags[violationType] = (currentFlags[violationType] || 0) + 1;
-
-        await updateDoc(sessionRef, {
-          antiCheatFlags: currentFlags,
-          lastUpdated: serverTimestamp()
-        });
+  // points: { [questionIndex]: number }. seenRevision: the score the grader started from.
+  // A transaction fails offline instead of queueing, and refuses to overwrite another grader
+  // (code 'score-conflict'). Returns the new revision.
+  static async saveScore(session, points, feedback, seenRevision) {
+    const ref = doc(db, COLLECTIONS.SCORES, session.id);
+    const revision = generateCode();
+    await runTransaction(db, async (transaction) => {
+      const current = await transaction.get(ref);
+      if ((current.data()?.revision ?? null) !== seenRevision) {
+        throw Object.assign(new Error('Score changed'), { code: 'score-conflict' });
       }
-    } catch (error) {
-      console.error('Error recording anti-cheat violation:', error);
-      throw error;
-    }
+      transaction.set(ref, {
+        examId: session.examId,
+        points,
+        total: Object.values(points).reduce((sum, value) => sum + value, 0),
+        feedback,
+        revision,
+        gradedBy: auth.currentUser.email,
+        gradedAt: serverTimestamp()
+      });
+    });
+    return revision;
+  }
+}
+
+const studentSessionRef = (code) => doc(studentDb, COLLECTIONS.EXAM_SESSIONS, code);
+
+// Candidate side. Runs as an anonymous user that owns one session.
+export class CandidateService {
+  static async signIn() {
+    await studentAuth.authStateReady();
+    if (!studentAuth.currentUser) await signInAnonymously(studentAuth);
+    return studentAuth.currentUser.uid;
   }
 
-  // Delete exam session (student response)
-  static async deleteExamSession(sessionDocId) {
+  // Returns null for an unknown code. Throws permission-denied when another device owns it.
+  static async getSession(code) {
+    await this.signIn();
+    const snapshot = await getDocFromServer(studentSessionRef(code));
+    return snapshot.exists() ? withId(snapshot) : null;
+  }
+
+  // Writes to the session and measures the server clock from the reply. Stays pending offline;
+  // permission-denied means the exam can no longer be continued.
+  static async sync(code, update = {}) {
+    const ref = studentSessionRef(code);
+    await updateDoc(ref, { ...update, lastUpdated: serverTimestamp() });
+    const localNow = Date.now();
+    const session = withId(await getDocFromServer(ref));
+    return { session, clockOffset: session.lastUpdated.toMillis() - localNow };
+  }
+
+  // Claims the code (or resumes it) and returns the session, questions and server clock offset.
+  static async start(session) {
+    const uid = await this.signIn();
+    const update = {};
+    if (session.studentUid !== uid) {
+      update.studentUid = uid;
+      if (!session.startTime) update.startTime = serverTimestamp();
+    }
+    const started = await this.sync(session.id, update);
+    const paper = await getDoc(doc(studentDb, COLLECTIONS.EXAM_SESSIONS, session.id, 'private', 'paper'));
+    return { ...started, questions: paper.data().questions };
+  }
+
+  static watchSession(code, onData, onError) {
+    return onSnapshot(studentSessionRef(code), (snapshot) => {
+      if (snapshot.exists()) onData(withId(snapshot));
+    }, onError);
+  }
+
+  static #answerFields(answers) {
+    const fields = {};
+    Object.entries(answers).forEach(([index, { answer, keystrokeData }]) => {
+      fields[`responses.${index}`] = { answer, keystrokeData: keystrokeData ?? null, timestamp: serverTimestamp() };
+    });
+    return fields;
+  }
+
+  // answers: { [questionIndex]: { answer, keystrokeData } }
+  static saveAnswers(code, answers) {
+    return updateDoc(studentSessionRef(code), {
+      ...this.#answerFields(answers),
+      lastUpdated: serverTimestamp()
+    });
+  }
+
+  // countsAsViolation is false for signals only the grader should weigh.
+  static recordFlag(code, type, countsAsViolation) {
+    return updateDoc(studentSessionRef(code), {
+      [`antiCheatFlags.${type}`]: increment(1),
+      ...(countsAsViolation && { violationCount: increment(1) }),
+      lastUpdated: serverTimestamp()
+    });
+  }
+
+  // Unsaved answers travel with the submission, so the last edit cannot be lost.
+  // Returns false when the answers arrived too late and only the submission was stored.
+  static async submit(code, unsavedAnswers, submitReason) {
+    const closing = {
+      isCompleted: true,
+      completedAt: serverTimestamp(),
+      submitReason,
+      lastUpdated: serverTimestamp()
+    };
     try {
-      const sessionRef = doc(db, COLLECTIONS.EXAM_SESSIONS, sessionDocId);
-      await deleteDoc(sessionRef);
-      console.log('Exam session deleted successfully');
+      await updateDoc(studentSessionRef(code), { ...this.#answerFields(unsavedAnswers), ...closing });
+      return true;
     } catch (error) {
-      console.error('Error deleting exam session:', error);
-      throw error;
+      if (error.code !== 'permission-denied' || Object.keys(unsavedAnswers).length === 0) throw error;
+      await updateDoc(studentSessionRef(code), closing);
+      return false;
     }
   }
 }
